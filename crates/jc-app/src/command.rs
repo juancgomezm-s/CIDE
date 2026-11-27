@@ -47,6 +47,7 @@ pub enum CommandId {
     EditToggleBlockComment,
     EditIndent,
     EditOutdent,
+    EditAutoIndent,
     EditJoinLines,
     EditSplitLine,
     EditRectangleStart,
@@ -705,6 +706,7 @@ pub fn default_registry() -> CommandRegistry {
             block_comment
         ),
         spec!(EditIndent, Edit, "Aumentar sangría", rectangle_editor),
+        spec!(EditAutoIndent, Edit, "Autoindentar", linear_editor),
         spec!(EditOutdent, Edit, "Reducir sangría", linear_editor),
         spec!(EditJoinLines, Edit, "Unir líneas", linear_editor),
         spec!(EditSplitLine, Edit, "Dividir línea", linear_editor),

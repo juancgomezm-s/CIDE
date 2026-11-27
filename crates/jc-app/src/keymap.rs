@@ -288,6 +288,7 @@ pub fn default_keymap() -> KeyMap {
         bind(Editor, KeyStroke::ctrl(c('d')), EditDuplicate),
         bind(Editor, KeyStroke::ctrl_shift(c('d')), EditDeleteLine),
         bind(Editor, KeyStroke::plain(Tab), EditIndent),
+        bind(Editor, KeyStroke::ctrl_shift(c('i')), EditAutoIndent),
         bind(Editor, KeyStroke::shift(Tab), EditOutdent),
         bind(Editor, KeyStroke::alt(Up), EditMoveLineUp),
         bind(Editor, KeyStroke::alt(Down), EditMoveLineDown),

@@ -114,6 +114,10 @@ impl Workbench {
                 self.indent_lines()?;
                 Ok(CommandOutcome::None)
             }
+            EditAutoIndent => {
+                self.auto_indent()?;
+                Ok(CommandOutcome::None)
+            }
             EditOutdent => {
                 self.outdent_lines()?;
                 Ok(CommandOutcome::None)

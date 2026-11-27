@@ -201,6 +201,7 @@ pub fn default_menu_model() -> MenuModel {
                 SEP,
                 command(EditIndent),
                 command(EditOutdent),
+                command(EditAutoIndent),
                 command(EditJoinLines),
                 command(EditSplitLine),
                 SEP,

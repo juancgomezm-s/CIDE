@@ -345,6 +345,7 @@ const COMMANDS: &[(usize, CommandId, &str)] = &[
     ),
     (176, CommandId::EditIndent, "&Aumentar sangría"),
     (177, CommandId::EditOutdent, "&Reducir sangría"),
+    (179, CommandId::EditAutoIndent, "Auto&indentar"),
     (
         178,
         CommandId::EditorToggleScrollLink,

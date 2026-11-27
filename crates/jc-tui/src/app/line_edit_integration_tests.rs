@@ -47,6 +47,35 @@ const ENCODINGS: [TextEncoding; 4] = [
 ];
 
 #[test]
+fn auto_indent_shortcut_and_menu_share_one_transaction_without_crossing_overlays() {
+    let before = "function run() {\r\nreturn 123;\r\n}\r\n";
+    let after = b"function run() {\r\n    return 123;\r\n}\r\n";
+    for menu in [false, true] {
+        let mut app = editor("auto-indent.ts", before, TextEncoding::Utf8);
+        let rev = revision(&app);
+        if menu {
+            app.dispatch(CommandId::EditAutoIndent);
+        } else {
+            key(
+                &mut app,
+                KeyCode::Char('i'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            );
+        }
+        cycle(&mut app, before.as_bytes(), after, rev);
+        app.dispatch(CommandId::SearchFind);
+        let rev = revision(&app);
+        key(
+            &mut app,
+            KeyCode::Char('i'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        );
+        assert_eq!(revision(&app), rev);
+        assert_eq!(app.workbench.active_bytes().unwrap(), before.as_bytes());
+    }
+}
+
+#[test]
 fn duplicate_selection_line_and_delete_eof_preserve_four_encodings_and_one_undo() {
     for encoding in ENCODINGS {
         let bom = if encoding == TextEncoding::Utf8 {

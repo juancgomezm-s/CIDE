@@ -204,10 +204,33 @@ impl Drop for Resize {
 }
 
 pub(super) unsafe fn run(hwnd: Hwnd, options: &SmokeOptions) -> Result<Vec<&'static str>, String> {
+    command(hwnd, CommandId::EditorOneGroup)?;
+    let original = b"function run() {\r\nreturn 123;\r\n}\r\n";
+    let formatted = b"function run() {\r\n    return 123;\r\n}\r\n";
+    {
+        let mut state = owner(hwnd).unwrap().state.borrow_mut();
+        state.workbench.new_file(
+            options.fixture.parent().unwrap().join("auto-indent.ts"),
+            TextEncoding::Utf8,
+        );
+        state
+            .workbench
+            .insert_text(std::str::from_utf8(original).unwrap())
+            .map_err(|e| e.to_string())?;
+    }
+    let before = revision(hwnd);
+    key(hwnd, 0x49, Modifiers::CTRL.union(Modifiers::SHIFT))?;
+    cycle(hwnd, original, formatted, before)?;
+    command(hwnd, CommandId::EditAutoIndent)?;
+    expected(hwnd, formatted)?;
+    key(hwnd, 0x5a, Modifiers::CTRL)?;
+    expected(hwnd, original)?;
+    discard(hwnd)?;
     expected(hwnd, SOURCE)?;
     command(hwnd, CommandId::EditorOneGroup)?;
     let baseline = snapshot(hwnd)?;
     let mut checks = Vec::new();
+    checks.push("parity_auto_indent_shortcut_native_menu_exact_eol_and_one_undo");
     for encoding in ENCODINGS {
         let bom = if encoding == TextEncoding::Utf8 {
             "\u{feff}"
@@ -248,6 +271,7 @@ pub(super) unsafe fn run(hwnd: Hwnd, options: &SmokeOptions) -> Result<Vec<&'sta
     checks.push("parity_indent_outdent_four_encodings_undo");
 
     let edits = [
+        CommandId::EditAutoIndent,
         CommandId::EditIndent,
         CommandId::EditOutdent,
         CommandId::EditJoinLines,
