@@ -591,6 +591,11 @@ impl Workbench {
             PaneManager::read_recovery_with_views(&mut reader, &mapping)?
         };
         result.panes = panes;
+        for document in &result.documents {
+            result
+                .panes
+                .admit_unowned_tab(document.tab_id, session_content_start(&document.session));
+        }
         for document in &mut result.documents {
             let Some(viewport) = &document.large_viewport else {
                 continue;

@@ -15,6 +15,41 @@ use std::{
 };
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
+
+#[test]
+fn moved_group_tabs_recover_membership_caret_dirty_bytes_and_shared_undo() {
+    let workspace = Workspace::new();
+    let mut b = Workbench::default();
+    let first = b.new_file(workspace.path("left.rs"), TextEncoding::Utf8);
+    b.insert_text("abcdef").unwrap();
+    b.move_left(true).unwrap();
+    let second = b.new_file(workspace.path("right.ts"), TextEncoding::Utf8);
+    b.split_editor_right();
+    assert!(b.move_tab_to_pane(first, PaneId::Primary, PaneId::Secondary));
+    let selection = b.active_editor().unwrap().selection();
+    let mut store = workspace.store("moved");
+    b.checkpoint_recovery(&mut store, &workspace.root, b"groups")
+        .unwrap();
+    let (mut r, metadata, _) = restored(&mut store);
+    assert_eq!(metadata, b"groups");
+    assert_eq!(r.panes().active(), PaneId::Secondary);
+    assert_eq!(r.panes().view(PaneId::Primary).unwrap().tab_ids().len(), 1);
+    assert_eq!(
+        r.panes().view(PaneId::Secondary).unwrap().tab_ids().len(),
+        2
+    );
+    assert_eq!(r.active_bytes().unwrap(), b"abcdef");
+    assert_eq!(r.active_editor().unwrap().selection(), selection);
+    r.undo().unwrap();
+    assert!(r.active_bytes().unwrap().is_empty());
+    assert!(b.move_tab_to_pane(second, PaneId::Primary, PaneId::Secondary));
+    assert!(!b.panes().is_split());
+    b.checkpoint_recovery(&mut store, &workspace.root, b"joined")
+        .unwrap();
+    let (r, _, _) = restored(&mut store);
+    assert!(!r.panes().is_split());
+    assert_eq!(r.panes().view(PaneId::Primary).unwrap().tab_ids().len(), 2);
+}
 struct Workspace {
     root: PathBuf,
     base: PathBuf,

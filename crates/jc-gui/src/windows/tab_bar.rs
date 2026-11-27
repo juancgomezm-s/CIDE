@@ -65,12 +65,36 @@ struct Strip {
 #[derive(Default, Clone)]
 pub(super) struct Bars {
     strips: Vec<Strip>,
+    drop_target: Option<Rect>,
+}
+pub(super) struct Drag {
+    source: PaneId,
+    tab: TabId,
+    edit: EditTarget,
+    geometry: Geometry,
+    origin: (i32, i32),
+    started: bool,
+    target: Option<PaneId>,
 }
 fn index(pane: PaneId) -> usize {
     usize::from(pane == PaneId::Secondary)
 }
 fn inside(r: Rect, x: i32, y: i32) -> bool {
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
+}
+fn group_tabs(s: &State, pane: PaneId) -> Vec<TabId> {
+    if s.git_code.active {
+        return s
+            .workbench
+            .active_document()
+            .map(|doc| vec![doc.tab_id])
+            .unwrap_or_default();
+    }
+    s.workbench
+        .panes()
+        .view(pane)
+        .map(|view| view.tab_ids().collect())
+        .unwrap_or_default()
 }
 
 pub(super) fn prepare(s: &mut State) -> Bars {
@@ -92,15 +116,16 @@ pub(super) fn prepare(s: &mut State) -> Bars {
         if available < cw * 2 || rect.bottom - rect.top < 4 {
             continue;
         }
-        let tabs = s.workbench.tabs().tabs();
-        let active = s
-            .workbench
-            .panes()
-            .view(pane)
-            .and_then(|v| v.location())
-            .map(|v| v.tab);
+        let tabs = group_tabs(s, pane);
+        let active = comparison_tab.or_else(|| {
+            s.workbench
+                .panes()
+                .view(pane)
+                .and_then(|v| v.location())
+                .map(|v| v.tab)
+        });
         let active_index = active
-            .and_then(|id| tabs.iter().position(|t| t.id == id))
+            .and_then(|id| tabs.iter().position(|t| *t == id))
             .unwrap_or(0);
         let arrow = cw * 2;
         let room = (available - 4 * arrow).max(0);
@@ -156,7 +181,10 @@ pub(super) fn prepare(s: &mut State) -> Bars {
                 tab_background: None,
             });
         }
-        for (offset, tab) in tabs[first..end].iter().enumerate() {
+        for (offset, id) in tabs[first..end].iter().enumerate() {
+            let Some(tab) = s.workbench.tabs().tabs().iter().find(|tab| tab.id == *id) else {
+                continue;
+            };
             let Some(document) = s.workbench.document_by_tab(tab.id) else {
                 continue;
             };
@@ -232,25 +260,34 @@ pub(super) fn prepare(s: &mut State) -> Bars {
             active_pane: s.workbench.panes().active(),
             catalog_len: tabs.len(),
             first,
-            identities: tabs[first..end].iter().map(|t| t.id).collect(),
+            identities: tabs[first..end].to_vec(),
             buttons,
         });
     }
+    bars.drop_target = s
+        .tab_drag
+        .as_ref()
+        .and_then(|drag| drag.target)
+        .and_then(|pane| {
+            bars.strips
+                .iter()
+                .find(|strip| strip.pane == pane)
+                .map(|strip| strip.rect)
+        });
     bars
 }
 impl Strip {
     fn current(&self, s: &State) -> bool {
+        let tabs = group_tabs(s, self.pane);
         self.geometry == Geometry::current(s)
             && self.view == s.view_edit_target(self.pane)
             && self.active_pane == s.workbench.panes().active()
-            && self.catalog_len == s.workbench.tabs().tabs().len()
-            && self.identities.iter().enumerate().all(|(n, id)| {
-                s.workbench
-                    .tabs()
-                    .tabs()
-                    .get(self.first + n)
-                    .is_some_and(|tab| tab.id == *id)
-            })
+            && self.catalog_len == tabs.len()
+            && self
+                .identities
+                .iter()
+                .enumerate()
+                .all(|(n, id)| tabs.get(self.first + n) == Some(id))
             && paint::areas(s).iter().any(|(pane, area)| {
                 *pane == self.pane && area.left == self.rect.left && area.right == self.rect.right
             })
@@ -377,10 +414,67 @@ impl State {
                     return Some(Action::CloseTab);
                 }
                 self.status = "Pestaña seleccionada · Ctrl+Tab siguiente · Ctrl+W cerrar".into();
+                if self.workbench.panes().is_split() && !self.open_diff_visible {
+                    if let Some(edit) = self.view_edit_target(pane) {
+                        self.tab_drag = Some(Drag {
+                            source: pane,
+                            tab,
+                            edit,
+                            geometry: Geometry::current(self),
+                            origin: (x, y),
+                            started: false,
+                            target: None,
+                        });
+                        self.status = "Arrastra la pestaña al otro panel para moverla".into();
+                        self.tab_hits = None;
+                        return Some(Action::CapturePointer);
+                    }
+                }
             }
         }
         self.tab_hits = None;
         Some(Action::None)
+    }
+    pub(super) fn update_tab_drag(&mut self, x: i32, y: i32, release: bool) {
+        let Some(mut drag) = self.tab_drag.take() else {
+            return;
+        };
+        if !self.pointer_source_available()
+            || self.git_code.active
+            || !self.workbench.panes().is_split()
+            || drag.geometry != Geometry::current(self)
+            || self.view_edit_target(drag.source) != Some(drag.edit)
+        {
+            return;
+        }
+        let threshold = self.dpi.pixels(5);
+        drag.started |=
+            (x - drag.origin.0).abs() >= threshold || (y - drag.origin.1).abs() >= threshold;
+        drag.target = drag
+            .started
+            .then(|| {
+                paint::areas(self).into_iter().find_map(|(pane, mut area)| {
+                    area.top = self.chrome_layout().top();
+                    (pane != drag.source && inside(area, x, y)).then_some(pane)
+                })
+            })
+            .flatten();
+        if release {
+            if let Some(target) = drag.target {
+                if self
+                    .workbench
+                    .move_tab_to_pane(drag.tab, drag.source, target)
+                {
+                    self.git_follows_document();
+                    self.tab_hits = None;
+                    self.tab_scroll = Default::default();
+                    self.ensure_encoding_selector();
+                    self.status = "Pestaña movida · Se conservaron el cursor y los cambios".into();
+                }
+            }
+        } else {
+            self.tab_drag = Some(drag);
+        }
     }
 }
 pub(super) unsafe fn draw(dc: Hdc, bars: &Bars) -> Result<(), String> {
@@ -440,6 +534,16 @@ pub(super) unsafe fn draw(dc: Hdc, bars: &Bars) -> Result<(), String> {
                 return Err(super::os_error("Dibujar texto de pestaña"));
             }
         }
+    }
+    if let Some(rect) = bars.drop_target {
+        paint::fill(
+            dc,
+            Rect {
+                top: rect.bottom - 3,
+                ..rect
+            },
+            super::shell::ACCENT,
+        )?;
     }
     Ok(())
 }
@@ -623,5 +727,68 @@ mod tests {
         );
         s.width = 330;
         assert_eq!(prepare(&mut s).strips.len(), 1);
+    }
+    #[test]
+    fn tab_strip_groups_drag_both_directions_and_reject_stale_or_outside_drops() {
+        let mut s = state(3);
+        s.width = 1700;
+        let tabs: Vec<_> = s.workbench.tabs().tabs().iter().map(|tab| tab.id).collect();
+        s.workbench.split_editor_right();
+        let bars = prepare(&mut s);
+        assert_eq!(bars.strips[0].identities, tabs);
+        assert_eq!(bars.strips[1].identities, vec![tabs[2]]);
+        fn start(s: &mut State, pane: PaneId, tab: TabId) -> (i32, i32) {
+            let bars = prepare(s);
+            let point = bars.tab_pixel(pane, tab, false).unwrap();
+            s.tab_hits = Some(bars);
+            assert!(matches!(
+                s.tab_click(point.0, point.1),
+                Some(Action::CapturePointer)
+            ));
+            point
+        }
+        let origin = start(&mut s, PaneId::Primary, tabs[0]);
+        s.update_tab_drag(origin.0 + 1, origin.1, true);
+        assert_eq!(group_tabs(&s, PaneId::Primary), tabs);
+        start(&mut s, PaneId::Primary, tabs[0]);
+        s.update_tab_drag(-40, -40, true);
+        assert_eq!(group_tabs(&s, PaneId::Secondary), vec![tabs[2]]);
+        start(&mut s, PaneId::Primary, tabs[0]);
+        s.workbench.insert_text("changed while dragging").unwrap();
+        s.update_tab_drag(1300, 50, true);
+        assert_eq!(group_tabs(&s, PaneId::Secondary), vec![tabs[2]]);
+        start(&mut s, PaneId::Primary, tabs[0]);
+        let (_, area) = paint::areas(&s)
+            .into_iter()
+            .find(|(pane, _)| *pane == PaneId::Secondary)
+            .unwrap();
+        s.update_tab_drag(area.left + 30, area.top + 20, false);
+        assert!(prepare(&mut s).drop_target.is_some());
+        s.update_tab_drag(area.left + 30, area.top + 20, true);
+        assert_eq!(group_tabs(&s, PaneId::Primary), vec![tabs[1], tabs[2]]);
+        assert_eq!(group_tabs(&s, PaneId::Secondary), vec![tabs[2], tabs[0]]);
+        assert_eq!(
+            s.workbench.active_bytes().unwrap(),
+            b"changed while dragging"
+        );
+        start(&mut s, PaneId::Secondary, tabs[0]);
+        let (_, area) = paint::areas(&s)
+            .into_iter()
+            .find(|(pane, _)| *pane == PaneId::Primary)
+            .unwrap();
+        s.update_tab_drag(area.left + 30, area.top + 20, true);
+        assert_eq!(
+            group_tabs(&s, PaneId::Primary),
+            vec![tabs[1], tabs[2], tabs[0]]
+        );
+        assert_eq!(group_tabs(&s, PaneId::Secondary), vec![tabs[2]]);
+        start(&mut s, PaneId::Secondary, tabs[2]);
+        s.width += 1;
+        s.update_tab_drag(area.left + 30, area.top + 20, true);
+        assert!(s.workbench.panes().is_split());
+        start(&mut s, PaneId::Secondary, tabs[2]);
+        s.cancel_pointer();
+        s.update_tab_drag(area.left + 30, area.top + 20, true);
+        assert!(s.workbench.panes().is_split());
     }
 }

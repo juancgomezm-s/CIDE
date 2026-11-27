@@ -313,6 +313,70 @@ pub(super) unsafe fn run(hwnd: Hwnd, options: &SmokeOptions) -> Result<Vec<&'sta
         paint::bitmap(hwnd, &frame, &base.with_file_name("native-shell-split.bmp"))?;
     }
     checks.push("shell_group_tab_pointer_keeps_pin_and_shared_document");
+    {
+        let moving = owner(hwnd).unwrap().state.borrow().workbench.tabs().tabs()[2].id;
+        if frame
+            .tab_hits()
+            .tab_pixel(PaneId::Secondary, moving, false)
+            .is_some()
+        {
+            return Err("El segundo grupo duplicó una pestaña ajena".into());
+        }
+        let origin = frame
+            .tab_hits()
+            .tab_pixel(PaneId::Primary, moving, false)
+            .ok_or("Falta pestaña para mover")?;
+        let target = point;
+        let pack = |p: (i32, i32)| ((p.1 as isize) << 16) | p.0 as isize;
+        SendMessageW(hwnd, WM_LBUTTONDOWN, 1, pack(origin));
+        if GetCapture() != hwnd {
+            return Err("El arrastre no capturó el ratón".into());
+        }
+        SendMessageW(hwnd, WM_MOUSEMOVE, 1, pack(target));
+        SendMessageW(hwnd, WM_LBUTTONUP, 0, pack(target));
+        if GetCapture() == hwnd {
+            return Err("El arrastre no liberó el ratón".into());
+        }
+        let frame = prepared(hwnd);
+        if frame
+            .tab_hits()
+            .tab_pixel(PaneId::Primary, moving, false)
+            .is_some()
+        {
+            return Err("Mover dejó la pestaña en el grupo de origen".into());
+        }
+        let origin = frame
+            .tab_hits()
+            .tab_pixel(PaneId::Secondary, moving, false)
+            .ok_or("Mover no publicó la pestaña en el destino")?;
+        let target = frame
+            .tab_hits()
+            .tab_pixel(PaneId::Primary, tab, false)
+            .ok_or("Falta destino del arrastre de vuelta")?;
+        SendMessageW(hwnd, WM_LBUTTONDOWN, 1, pack(origin));
+        SendMessageW(hwnd, WM_MOUSEMOVE, 1, pack(target));
+        SendMessageW(hwnd, WM_LBUTTONUP, 0, pack(target));
+        if owner(hwnd)
+            .unwrap()
+            .state
+            .borrow()
+            .workbench
+            .panes()
+            .view(PaneId::Secondary)
+            .unwrap()
+            .contains_tab(moving)
+        {
+            return Err("Mover de vuelta dejó una copia".into());
+        }
+        owner(hwnd)
+            .unwrap()
+            .state
+            .borrow_mut()
+            .workbench
+            .focus_editor_pane(PaneId::Secondary);
+    }
+    checks.push("shell_group_tabs_local_native_drag_both_directions_capture_release");
+    let frame = prepared(hwnd);
     // Closing one of two views keeps dirty source. The final dirty view still
     // uses the production confirmation path, with private injected decisions.
     let point = frame

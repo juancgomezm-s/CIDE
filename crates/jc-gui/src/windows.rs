@@ -545,6 +545,7 @@ struct State {
     interaction_epoch: u64,
     tab_scroll: [tab_bar::Scroll; 2],
     tab_hits: Option<tab_bar::Bars>,
+    tab_drag: Option<tab_bar::Drag>,
     smoke_wheel_lines: Option<u32>,
     smoke_menu_choices: std::collections::VecDeque<Option<usize>>,
     selector: Option<Selector>,
@@ -779,6 +780,7 @@ impl State {
             syntax_pending: false,
             tab_scroll: Default::default(),
             tab_hits: None,
+            tab_drag: None,
             syntax_targets: [None, None],
             save_count: 0,
             smoke: options.smoke.is_some(),
@@ -2380,6 +2382,7 @@ unsafe fn procedure(hwnd: Hwnd, message: u32, wparam: usize, lparam: isize) -> i
             }
             WM_MOUSEMOVE | WM_LBUTTONUP => {
                 redraw = state.zoom.preview.is_some()
+                    || state.tab_drag.is_some()
                     || state.git_workspace.dragging()
                     || state.git_code.dragging()
                     || state.explorer_scroll.drag.is_some()
@@ -2401,6 +2404,8 @@ unsafe fn procedure(hwnd: Hwnd, message: u32, wparam: usize, lparam: isize) -> i
                     let y = ((lparam as usize >> 16) as u16) as i16 as i32;
                     if state.zoom.preview.is_some() {
                         action = state.zoom_drag(y, message == WM_LBUTTONUP);
+                    } else if state.tab_drag.is_some() {
+                        state.update_tab_drag(x, y, message == WM_LBUTTONUP);
                     } else if state.git_code.dragging() {
                         redraw = state.update_git_code_drag(x, y) || hover_changed;
                     } else if state.git_workspace.dragging() {
@@ -2596,6 +2601,7 @@ unsafe fn release_idle_capture(hwnd: Hwnd) {
         }
         let state = m.state.borrow();
         state.zoom.preview.is_none()
+            && state.tab_drag.is_none()
             && !state.git_workspace.dragging()
             && !state.git_code.dragging()
             && state.rectangle_drag.is_none()

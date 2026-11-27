@@ -67,16 +67,21 @@ fn undo_from_another_view_restores_only_the_initiator_without_changing_focus() {
 fn deleted_origin_view_does_not_transfer_historical_selection_to_another_view() {
     let mut app = app("abcdef", TextEncoding::Utf8);
     app.split_editor_right();
+    let survivor = app.panes().view(PaneId::Secondary).unwrap().view_id();
     app.focus_editor_pane(PaneId::Primary);
     app.set_linear_selection_bytes(4, 1).unwrap();
     app.insert_text("X").unwrap();
     app.close_active(false).unwrap();
-    app.focus_editor_pane(PaneId::Secondary);
+    assert!(!app.panes().is_split());
+    assert_eq!(
+        app.panes().view(PaneId::Primary).unwrap().view_id(),
+        survivor
+    );
     app.set_linear_selection_bytes(0, 0).unwrap();
     app.undo().unwrap();
     assert_eq!(app.active_bytes().unwrap(), b"abcdef");
-    assert_eq!(selection(&app, PaneId::Secondary).0, 0);
-    assert_ne!(selection(&app, PaneId::Secondary), (1, Some(4)));
+    assert_eq!(selection(&app, PaneId::Primary).0, 0);
+    assert_ne!(selection(&app, PaneId::Primary), (1, Some(4)));
 }
 
 #[test]

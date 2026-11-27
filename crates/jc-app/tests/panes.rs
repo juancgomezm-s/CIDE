@@ -6,6 +6,86 @@ fn scratch(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("jc-ide-pane-{}-{}", std::process::id(), name))
 }
 
+fn group(bench: &Workbench, pane: PaneId) -> Vec<jc_app::TabId> {
+    bench.panes().view(pane).unwrap().tab_ids().collect()
+}
+
+#[test]
+fn group_tabs_move_preserves_document_view_selection_and_undo() {
+    let mut b = Workbench::default();
+    let first = b.new_file(scratch("move-one.rs"), TextEncoding::Utf8);
+    b.insert_text("abcdef\n").unwrap();
+    b.move_left(false).unwrap();
+    b.move_left(true).unwrap();
+    let view = b.panes().view(PaneId::Primary).unwrap().view_id();
+    let selection = b.active_editor().unwrap().selection();
+    let id = b.active_document().unwrap().id;
+    let second = b.new_file(scratch("move-two.rs"), TextEncoding::Utf8);
+    b.split_editor_right();
+    assert_eq!(group(&b, PaneId::Primary), vec![first, second]);
+    assert_eq!(group(&b, PaneId::Secondary), vec![second]);
+    assert!(b.move_tab_to_pane(first, PaneId::Primary, PaneId::Secondary));
+    assert_eq!(group(&b, PaneId::Primary), vec![second]);
+    assert_eq!(group(&b, PaneId::Secondary), vec![second, first]);
+    assert_eq!(b.active_document().unwrap().id, id);
+    assert_eq!(b.panes().view(PaneId::Secondary).unwrap().view_id(), view);
+    assert_eq!(b.active_editor().unwrap().selection(), selection);
+    assert_eq!(b.active_bytes().unwrap(), b"abcdef\n");
+    assert!(b
+        .active_document()
+        .unwrap()
+        .session
+        .document()
+        .is_modified());
+    assert_eq!(b.next_tab(), Some(second));
+    assert_eq!(b.next_tab(), Some(first));
+    b.undo().unwrap();
+    assert!(b.active_bytes().unwrap().is_empty());
+    assert!(b.move_tab_to_pane(first, PaneId::Secondary, PaneId::Primary));
+    assert_eq!(group(&b, PaneId::Primary), vec![second, first]);
+    assert_eq!(group(&b, PaneId::Secondary), vec![second]);
+    assert!(b.close_split_editor());
+    assert_eq!(b.tabs().tabs().len(), 2);
+    assert_eq!(group(&b, PaneId::Primary), vec![second, first]);
+}
+
+#[test]
+fn group_tabs_close_and_cycle_stay_local_and_last_move_joins_without_losing_tabs() {
+    let mut b = Workbench::default();
+    let first = b.new_file(scratch("local-one.py"), TextEncoding::Utf8);
+    let second = b.new_file(scratch("local-two.py"), TextEncoding::Utf8);
+    b.split_editor_right();
+    b.focus_editor_pane(PaneId::Secondary);
+    let third = b.new_file(scratch("local-three.py"), TextEncoding::Utf8);
+    assert_eq!(b.next_tab(), Some(second));
+    assert_eq!(b.previous_tab(), Some(third));
+    b.close_active(true).unwrap();
+    assert_eq!(group(&b, PaneId::Secondary), vec![second]);
+    assert_eq!(b.next_tab(), Some(second));
+    b.close_active(true).unwrap(); // shared view only; empty right joins left
+    assert!(!b.panes().is_split());
+    assert_eq!(group(&b, PaneId::Primary), vec![first, second]);
+    b.split_editor_right();
+    assert!(b.move_tab_to_pane(second, PaneId::Secondary, PaneId::Primary));
+    assert!(!b.panes().is_split());
+    assert_eq!(group(&b, PaneId::Primary), vec![first, second]);
+    assert!(!b.move_tab_to_pane(first, PaneId::Primary, PaneId::Secondary));
+}
+
+#[test]
+fn group_tabs_join_keeps_right_only_documents() {
+    let mut b = Workbench::default();
+    let left = b.new_file(scratch("join-one.p"), TextEncoding::Utf8);
+    b.split_editor_right();
+    b.focus_editor_pane(PaneId::Secondary);
+    let right = b.new_file(scratch("join-two.p"), TextEncoding::Utf8);
+    b.insert_text("right changes").unwrap();
+    b.close_split_editor();
+    assert_eq!(group(&b, PaneId::Primary), vec![left, right]);
+    assert_eq!(b.next_tab(), Some(right));
+    assert_eq!(b.active_bytes().unwrap(), b"right changes");
+}
+
 #[test]
 fn editor_groups_share_one_workbench_without_duplicating_document_bytes() {
     let mut workbench = Workbench::default();

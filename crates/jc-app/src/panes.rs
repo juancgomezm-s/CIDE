@@ -80,6 +80,12 @@ fn push_limited(stack: &mut Vec<NavLocation>, loc: NavLocation) {
     }
 }
 impl PaneView {
+    pub fn tab_ids(&self) -> impl ExactSizeIterator<Item = TabId> + DoubleEndedIterator + '_ {
+        self.views.iter().map(|view| view.tab)
+    }
+    pub fn contains_tab(&self, tab: TabId) -> bool {
+        self.views.iter().any(|view| view.tab == tab)
+    }
     fn editor(&self) -> Option<&EditorView> {
         self.views.iter().find(|v| Some(v.id) == self.active)
     }
@@ -235,11 +241,76 @@ impl PaneManager {
         if !self.secondary_open {
             return false;
         }
+        // Joining groups must keep documents which were opened only on the right.
+        let secondary_active = self.secondary.active;
+        for view in self.secondary.views.drain(..) {
+            if !self.primary.contains_tab(view.tab) {
+                self.primary.views.push(view);
+            }
+        }
+        if self.primary.active.is_none() {
+            self.primary.active = secondary_active
+                .filter(|id| self.primary.views.iter().any(|view| view.id == *id))
+                .or_else(|| self.primary.views.first().map(|view| view.id));
+        }
         self.secondary_open = false;
         self.secondary = PaneView::default();
         self.active = PaneId::Primary;
         self.scroll_linked = false;
         true
+    }
+    pub(crate) fn collapse_empty_group(&mut self) {
+        if self.secondary_open && (self.primary.views.is_empty() || self.secondary.views.is_empty())
+        {
+            self.close_secondary();
+        }
+    }
+    /// Older sessions kept a global tab catalog even after dropping a group.
+    /// Give those documents a visible owner without changing the selected view.
+    pub(crate) fn admit_unowned_tab(&mut self, tab: TabId, offset: usize) {
+        if self.view_count(tab) != 0 {
+            return;
+        }
+        let previous = self.primary.active;
+        self.primary
+            .select(NavLocation::new(tab, offset), &mut self.next_view, false);
+        if previous.is_some() {
+            self.primary.active = previous;
+        }
+    }
+    /// Transfer the view itself, not the document or undo stack. If the target
+    /// already shows this document, keep the transferred view and its identity.
+    pub(crate) fn move_tab(&mut self, tab: TabId, from: PaneId, to: PaneId) -> Option<NavLocation> {
+        if from == to
+            || self.view(to).is_none()
+            || !self.view(from).is_some_and(|p| p.contains_tab(tab))
+        {
+            return None;
+        }
+        self.view_mut(to).views.try_reserve(1).ok()?;
+        let source = self.view_mut(from);
+        let index = source.views.iter().position(|view| view.tab == tab)?;
+        let moved = source.views.remove(index);
+        if source.active == Some(moved.id) {
+            source.active = source
+                .views
+                .get(index.min(source.views.len().saturating_sub(1)))
+                .map(|v| v.id);
+            source.pinned = false;
+        }
+        source.back.retain(|loc| loc.tab != tab);
+        source.forward.retain(|loc| loc.tab != tab);
+        let target = self.view_mut(to);
+        if let Some(previous) = target.location().filter(|loc| loc.tab != tab) {
+            push_limited(&mut target.back, previous);
+            target.forward.clear();
+        }
+        target.views.retain(|view| view.tab != tab);
+        target.active = Some(moved.id);
+        target.views.push(moved);
+        self.active = to;
+        self.collapse_empty_group();
+        self.view(self.active)?.location()
     }
     pub fn focus(&mut self, id: PaneId) -> Option<NavLocation> {
         let loc = self.view(id)?.location()?;
@@ -425,9 +496,9 @@ impl PaneManager {
             group.back.retain(|loc| loc.tab != tab);
             group.forward.retain(|loc| loc.tab != tab);
             if removed {
-                group.active = None;
+                group.active = group.views.last().map(|view| view.id);
                 group.pinned = false;
-                if let Some(loc) = fallback {
+                if let Some(loc) = fallback.filter(|_| group.active.is_none()) {
                     group.select(loc, &mut next, false);
                 }
             }
@@ -529,5 +600,25 @@ mod tests {
         assert!(manager.scroll_linked());
         assert!(manager.close_secondary());
         assert!(!manager.scroll_linked());
+    }
+    #[test]
+    fn legacy_unowned_tabs_gain_a_visible_owner_without_duplicating_or_changing_selection() {
+        let mut manager = PaneManager::default();
+        let current = NavLocation::new(TabId(1), 7);
+        manager.navigate(current, false);
+        let view = manager.primary.view_id();
+        manager.split_right();
+        manager.admit_unowned_tab(TabId(2), 0);
+        manager.admit_unowned_tab(TabId(1), 0);
+        assert_eq!(
+            manager.primary.tab_ids().collect::<Vec<_>>(),
+            vec![TabId(1), TabId(2)]
+        );
+        assert_eq!(
+            manager.secondary.tab_ids().collect::<Vec<_>>(),
+            vec![TabId(1)]
+        );
+        assert_eq!(manager.primary.location(), Some(current));
+        assert_eq!(manager.primary.view_id(), view);
     }
 }

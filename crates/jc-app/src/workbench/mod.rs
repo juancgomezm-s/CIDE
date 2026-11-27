@@ -429,19 +429,29 @@ impl Workbench {
     }
 
     pub fn close_split_editor(&mut self) -> bool {
+        if !self.panes.close_secondary() {
+            return false;
+        }
         let primary = self
             .panes
             .view(PaneId::Primary)
             .and_then(|pane| pane.location());
-        if !self.panes.close_secondary() {
-            return false;
-        }
         if let Some(location) = primary {
             self.activate_location_document(location);
         } else if let Some(tab) = self.tabs.active_id() {
             self.select_opened_tab(tab, self.cursor_for_tab(tab), false);
         }
         true
+    }
+
+    pub fn move_tab_to_pane(&mut self, tab: TabId, from: PaneId, to: PaneId) -> bool {
+        if self.document_by_tab(tab).is_none() {
+            return false;
+        }
+        let Some(location) = self.panes.move_tab(tab, from, to) else {
+            return false;
+        };
+        self.activate_location_document(location)
     }
 
     pub fn focus_editor_pane(&mut self, pane: PaneId) -> bool {
@@ -1032,6 +1042,14 @@ impl Workbench {
                 };
                 self.focus_editor_pane(other);
             }
+            self.panes.collapse_empty_group();
+            if let Some(location) = self
+                .panes
+                .view(self.panes.active())
+                .and_then(|pane| pane.location())
+            {
+                self.activate_location_document(location);
+            }
             self.rebuild_search()?;
             return Ok(None);
         }
@@ -1061,11 +1079,12 @@ impl Workbench {
             self.closed_documents.remove(0);
         }
         self.tabs.discard_and_close(tab);
+        self.panes.forget_tab(tab, None);
+        self.panes.collapse_empty_group();
         let fallback = self
-            .tabs
-            .active_id()
-            .map(|id| NavLocation::new(id, self.cursor_for_tab(id)));
-        self.panes.forget_tab(tab, fallback);
+            .panes
+            .view(self.panes.active())
+            .and_then(|pane| pane.location());
         if let Some(loc) = fallback {
             self.activate_location_document(loc);
         } else {
@@ -1212,7 +1231,13 @@ impl Workbench {
     }
 
     pub fn next_tab(&mut self) -> Option<TabId> {
-        let tab = self.tabs.next_tab()?;
+        let group = self.panes.view(self.panes.active())?;
+        let current = group.location()?.tab;
+        let position = group.tab_ids().position(|tab| tab == current)?;
+        let tab = group
+            .tab_ids()
+            .nth((position + 1) % group.tab_ids().len())?;
+        self.tabs.select(tab);
         let offset = self
             .document_by_tab(tab)
             .map_or(0, |_| self.cursor_for_tab(tab));
@@ -1223,7 +1248,13 @@ impl Workbench {
     }
 
     pub fn previous_tab(&mut self) -> Option<TabId> {
-        let tab = self.tabs.previous_tab()?;
+        let group = self.panes.view(self.panes.active())?;
+        let current = group.location()?.tab;
+        let position = group.tab_ids().position(|tab| tab == current)?;
+        let tab = group
+            .tab_ids()
+            .nth((position + group.tab_ids().len() - 1) % group.tab_ids().len())?;
+        self.tabs.select(tab);
         let offset = self
             .document_by_tab(tab)
             .map_or(0, |_| self.cursor_for_tab(tab));
@@ -1234,9 +1265,14 @@ impl Workbench {
     }
 
     pub fn last_tab(&mut self) -> bool {
-        if !self.tabs.select_last() {
+        let Some(tab) = self
+            .panes
+            .view(self.panes.active())
+            .and_then(|p| p.tab_ids().last())
+        else {
             return false;
-        }
+        };
+        self.tabs.select(tab);
         if let Some(tab) = self.tabs.active_id() {
             let offset = self
                 .document_by_tab(tab)
