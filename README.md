@@ -1,10 +1,10 @@
 # CIDE
 
-**[Descargar CIDE 0.1.14 para Windows x64](https://github.com/juancgomezm-s/CIDE/releases/download/v0.1.14/CIDE-0.1.14-windows-x64.msi)**
+**[Descargar CIDE 0.1.15 para Windows x64](https://github.com/juancgomezm-s/CIDE/releases/download/v0.1.15/CIDE-0.1.15-windows-x64.msi)**
 
 El instalador incluye la GUI, la terminal, la CLI y OmniCore. Consulta los requisitos y el procedimiento de actualización en la [guía del instalador](installer/README.md).
 
-[Novedades y validación local de CIDE 0.1.14](docs/RELEASE_014.md): minimapa acorde al código, tema y fuente de cada panel; tipografía configurable, nuevos temas y Esquema completo con progreso. Incluye la integración de OmniCore de la entrega anterior.
+[Novedades y validación local de CIDE 0.1.15](docs/RELEASE_015.md): autoindentado común en GUI y TUI, pestañas independientes en la vista dividida y arrastre entre paneles. Conserva los cambios de minimapa, temas, fuentes, Esquema y OmniCore de las entregas anteriores.
 
 [Memoria y rendimiento del proceso completo](docs/M2_EDITOR_PROCESS_PERFORMANCE.md).
 [Medición con servicios simultáneos](docs/M2_EDITOR_SERVICES_PERFORMANCE.md).
